@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lensa</string>
+    <string name="import_photo">Impor foto</string>
+    <string name="save_photo">Simpan hasil</string>
+    <string name="toggle_theme">Ganti tema</string>
+    <string name="toggle_compare">Banding sebelum dan sesudah</string>
+    <string name="toggle_crop">Crop otomatis</string>
+    <string name="reset">Atur ulang</string>
+    <string name="fov">Sudut pandang lensa</string>
+    <string name="strength">Kekuatan koreksi</string>
+    <string name="projection">Proyeksi</string>
+    <string name="rectilinear">Rectilinear</string>
+    <string name="perspective">Perspective</string>
+    <string name="equidistant">Equidistant</string>
+    <string name="processing">Memproses…</string>
+    <string name="no_photo">Pilih foto untuk mulai</string>
+    <string name="import_hint">JPG · PNG · WEBP · HEIC · DNG</string>
+    <string name="saved">Tersimpan di Pictures/Lensa</string>
+    <string name="decode_failed">Format tidak didukung atau gambar rusak</string>
+    <string name="save_failed">Gagal menyimpan gambar</string>
+</resources>
