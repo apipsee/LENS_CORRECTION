@@ -50,7 +50,6 @@ public class MainActivity extends ComponentActivity {
     private static final String PREFS = "lensa_settings";
     private static final String KEY_DARK = "dark";
     private static final String KEY_URI = "last_uri";
-    private static final int MAX_FULL_EDGE = 4096;
     private static final int MAX_PREVIEW_EDGE = 480;
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -634,7 +633,7 @@ public class MainActivity extends ComponentActivity {
         worker.execute(() -> {
             Uri saved = null;
             try {
-                Bitmap source = decode(sourceUri, MAX_FULL_EDGE);
+                Bitmap source = decode(sourceUri, Integer.MAX_VALUE);
                 LensProcessor.Result result = LensProcessor.correct(pixels(source), source.getWidth(),
                         source.getHeight(), currentFov, currentStrength / 100.0, currentProjection, currentCrop);
                 Bitmap output = Bitmap.createBitmap(result.pixels, result.width, result.height, Bitmap.Config.ARGB_8888);
