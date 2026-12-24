@@ -51,14 +51,14 @@ public class MainActivity extends ComponentActivity {
     private static final String KEY_DARK = "dark";
     private static final String KEY_URI = "last_uri";
     private static final int MAX_FULL_EDGE = 4096;
-    private static final int MAX_PREVIEW_EDGE = 1800;
+    private static final int MAX_PREVIEW_EDGE = 480;
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService previewWorker = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
     private boolean dark;
     private Uri currentUri;
-    private Bitmap fullOriginal;
     private Bitmap previewOriginal;
     private Bitmap previewCorrected;
     private int fov = 220;
@@ -68,7 +68,10 @@ public class MainActivity extends ComponentActivity {
     private boolean loading;
     private boolean pendingPreview;
     private boolean saving;
+    private boolean previewBusy;
+    private boolean previewQueued;
     private int generation;
+    private int previewGeneration;
 
     private LinearLayout root;
     private PreviewView preview;
@@ -411,7 +414,7 @@ public class MainActivity extends ComponentActivity {
                 compareButton.performClick();
                 return true;
             }
-            if (fullOriginal == null) {
+            if (previewOriginal == null) {
                 Toast.makeText(this, R.string.no_photo, Toast.LENGTH_SHORT).show();
                 return true;
             }
@@ -429,6 +432,7 @@ public class MainActivity extends ComponentActivity {
                 "image/*", "application/octet-stream", "application/x-adobe-dng", "image/x-adobe-dng"
         });
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         picker.launch(intent);
     }
 
@@ -448,15 +452,13 @@ public class MainActivity extends ComponentActivity {
         final int ticket = generation;
         worker.execute(() -> {
             try {
-                Bitmap full = decode(uri, MAX_FULL_EDGE);
-                Bitmap previewBitmap = scaleForPreview(full);
+                Bitmap previewBitmap = decode(uri, MAX_PREVIEW_EDGE);
                 LensProcessor.Result corrected = LensProcessor.correct(pixels(previewBitmap), previewBitmap.getWidth(),
                         previewBitmap.getHeight(), fov, strength / 100.0, projection, autoCrop);
                 Bitmap correctedBitmap = Bitmap.createBitmap(corrected.pixels, corrected.width,
                         corrected.height, Bitmap.Config.ARGB_8888);
                 main.post(() -> {
                     if (ticket != generation || isFinishing()) return;
-                    fullOriginal = full;
                     previewOriginal = previewBitmap;
                     previewCorrected = correctedBitmap;
                     preview.setImages(previewOriginal, previewCorrected);
@@ -467,6 +469,10 @@ public class MainActivity extends ComponentActivity {
                     loadingOverlay.setVisibility(View.GONE);
                     compareButton.setEnabled(true);
                     saveButton.setAlpha(1f);
+                    if (pendingPreview) {
+                        pendingPreview = false;
+                        schedulePreview();
+                    }
                 });
             } catch (Exception error) {
                 Log.e("Lensa", "Failed to load " + uri, error);
@@ -574,43 +580,53 @@ public class MainActivity extends ComponentActivity {
             pendingPreview = true;
             return;
         }
-        final int ticket = ++generation;
-        loading = true;
-        loadingOverlay.setVisibility(View.VISIBLE);
+        final int ticket = ++previewGeneration;
+        if (previewBusy) {
+            previewQueued = true;
+            return;
+        }
+        startPreview(ticket);
+    }
+
+    private void startPreview(int ticket) {
+        previewBusy = true;
+        previewQueued = false;
         Bitmap source = previewOriginal;
-        worker.execute(() -> {
+        final double currentFov = fov;
+        final double currentStrength = strength / 100.0;
+        final int currentProjection = projection;
+        final boolean currentCrop = autoCrop;
+        previewWorker.execute(() -> {
             try {
                 LensProcessor.Result result = LensProcessor.correct(pixels(source), source.getWidth(),
-                        source.getHeight(), fov, strength / 100.0, projection, autoCrop);
+                        source.getHeight(), currentFov, currentStrength, currentProjection, currentCrop);
                 Bitmap bitmap = Bitmap.createBitmap(result.pixels, result.width, result.height, Bitmap.Config.ARGB_8888);
                 main.post(() -> {
-                    if (ticket != generation || isFinishing()) return;
-                    previewCorrected = bitmap;
-                    preview.setImages(previewOriginal, previewCorrected);
-                    finishPreview(ticket);
+                    if (ticket == previewGeneration) {
+                        previewCorrected = bitmap;
+                        preview.setImages(previewOriginal, bitmap);
+                    }
+                    finishPreview();
                 });
             } catch (Exception error) {
-                main.post(() -> finishPreview(ticket));
+                Log.e("Lensa", "Preview failed", error);
+                main.post(this::finishPreview);
             }
         });
     }
 
-    private void finishPreview(int ticket) {
-        if (ticket != generation || isFinishing()) return;
-        loading = false;
-        loadingOverlay.setVisibility(View.GONE);
-        if (pendingPreview) {
-            pendingPreview = false;
-            schedulePreview();
-        }
+    private void finishPreview() {
+        previewBusy = false;
+        if (previewQueued) schedulePreview();
     }
 
     private void savePhoto(int format) {
-        if (saving || loading || fullOriginal == null) return;
+        if (saving || loading || previewOriginal == null) return;
         saving = true;
+        loading = true;
         loadingOverlay.setVisibility(View.VISIBLE);
         final int ticket = ++generation;
-        final Bitmap source = fullOriginal;
+        final Uri sourceUri = currentUri;
         final double currentFov = fov;
         final int currentStrength = strength;
         final int currentProjection = projection;
@@ -618,6 +634,7 @@ public class MainActivity extends ComponentActivity {
         worker.execute(() -> {
             Uri saved = null;
             try {
+                Bitmap source = decode(sourceUri, MAX_FULL_EDGE);
                 LensProcessor.Result result = LensProcessor.correct(pixels(source), source.getWidth(),
                         source.getHeight(), currentFov, currentStrength / 100.0, currentProjection, currentCrop);
                 Bitmap output = Bitmap.createBitmap(result.pixels, result.width, result.height, Bitmap.Config.ARGB_8888);
@@ -648,8 +665,7 @@ public class MainActivity extends ComponentActivity {
                 final Uri handle = saved;
                 main.post(() -> {
                     if (ticket == generation && !isFinishing()) {
-                        saving = false;
-                        loadingOverlay.setVisibility(View.GONE);
+                        finishSaving();
                         Toast.makeText(this, getString(R.string.saved) + "\n" + handle, Toast.LENGTH_LONG).show();
                     }
                 });
@@ -657,8 +673,7 @@ public class MainActivity extends ComponentActivity {
                 if (saved != null) getContentResolver().delete(saved, null, null);
                 main.post(() -> {
                     if (ticket == generation && !isFinishing()) {
-                        saving = false;
-                        loadingOverlay.setVisibility(View.GONE);
+                        finishSaving();
                         Toast.makeText(this, R.string.save_failed, Toast.LENGTH_LONG).show();
                     }
                 });
@@ -666,9 +681,21 @@ public class MainActivity extends ComponentActivity {
         });
     }
 
+    private void finishSaving() {
+        saving = false;
+        loading = false;
+        loadingOverlay.setVisibility(View.GONE);
+        if (pendingPreview) {
+            pendingPreview = false;
+            schedulePreview();
+        }
+    }
+
     @Override protected void onDestroy() {
         generation++;
+        previewGeneration++;
         worker.shutdownNow();
+        previewWorker.shutdownNow();
         super.onDestroy();
     }
 }
