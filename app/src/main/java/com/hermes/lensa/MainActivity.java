@@ -50,6 +50,7 @@ public class MainActivity extends ComponentActivity {
     private static final String PREFS = "lensa_settings";
     private static final String KEY_DARK = "dark";
     private static final String KEY_URI = "last_uri";
+    private static final String KEY_PRESET = "last_preset";
     private static final int MAX_PREVIEW_EDGE = 480;
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -64,6 +65,7 @@ public class MainActivity extends ComponentActivity {
     private int strength = 100;
     private int projection = LensProcessor.RECTILINEAR;
     private boolean autoCrop = true;
+    private int presetIndex = 7; // Custom preset
     private boolean loading;
     private boolean pendingPreview;
     private boolean saving;
@@ -99,9 +101,11 @@ public class MainActivity extends ComponentActivity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         dark = prefs.getBoolean(KEY_DARK, true);
+        presetIndex = prefs.getInt(KEY_PRESET, 7); // Load saved preset (default: Custom)
         applySystemBars();
         super.onCreate(savedInstanceState);
         buildUi();
+        applyPreset(); // Apply saved preset settings
         if (!handleIntent(getIntent())) {
             String saved = prefs.getString(KEY_URI, null);
             if (saved != null) loadPhoto(Uri.parse(saved));
@@ -290,6 +294,43 @@ public class MainActivity extends ComponentActivity {
         modesParams.topMargin = dp(8);
         panel.addView(modes, modesParams);
 
+        // Preset filter row
+        LinearLayout presetRow = new LinearLayout(this);
+        presetRow.setOrientation(LinearLayout.HORIZONTAL);
+        presetRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams presetRowParams = new LinearLayout.LayoutParams(-1, -2);
+        presetRowParams.topMargin = dp(12);
+        
+        TextView presetLabel = label("Filter", 13, muted(), false);
+        presetRow.addView(presetLabel, new LinearLayout.LayoutParams(0, -2, 0.3f));
+
+        // Horizontal scroll for presets
+        android.widget.HorizontalScrollView presetScroll = new android.widget.HorizontalScrollView(this);
+        presetScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout presetButtons = new LinearLayout(this);
+        presetButtons.setOrientation(LinearLayout.HORIZONTAL);
+        
+        for (int i = 0; i < LensPreset.PRESETS.length; i++) {
+            final int idx = i;
+            LensPreset preset = LensPreset.PRESETS[i];
+            TextView presetBtn = label(preset.name, 11, muted(), false);
+            presetBtn.setGravity(Gravity.CENTER);
+            presetBtn.setPadding(dp(10), dp(8), dp(10), dp(8));
+            presetBtn.setBackground(round(surfaceAlt(), 12));
+            LinearLayout.LayoutParams pbParams = new LinearLayout.LayoutParams(-2, -2);
+            if (i > 0) pbParams.setMarginStart(dp(6));
+            presetButtons.addView(presetBtn, pbParams);
+            presetBtn.setOnClickListener(v -> {
+                presetIndex = idx;
+                applyPreset();
+                syncControls();
+                schedulePreview();
+            });
+        }
+        presetScroll.addView(presetButtons);
+        presetRow.addView(presetScroll, new LinearLayout.LayoutParams(0, -2, 1));
+        panel.addView(presetRow, presetRowParams);
+
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.CENTER_VERTICAL);
@@ -380,6 +421,15 @@ public class MainActivity extends ComponentActivity {
         strengthValue.setText(strength + "%");
         syncModes();
         syncCrop();
+    }
+
+    private void applyPreset() {
+        LensPreset preset = LensPreset.getPreset(presetIndex);
+        fov = preset.defaultFov;
+        strength = (int) (preset.blendStrength * 100);
+        projection = preset.defaultProjection;
+        autoCrop = preset.autoFlatten;
+        prefs.edit().putInt(KEY_PRESET, presetIndex).apply();
     }
 
     private void syncModes() {
@@ -580,10 +630,7 @@ public class MainActivity extends ComponentActivity {
             return;
         }
         final int ticket = ++previewGeneration;
-        if (previewBusy) {
-            previewQueued = true;
-            return;
-        }
+        // Always start new preview, cancel old one implicitly via ticket check
         startPreview(ticket);
     }
 
@@ -597,6 +644,8 @@ public class MainActivity extends ComponentActivity {
         final boolean currentCrop = autoCrop;
         previewWorker.execute(() -> {
             try {
+                // Check if this ticket is still valid (not cancelled by newer request)
+                if (ticket != previewGeneration) return;
                 LensProcessor.Result result = LensProcessor.correct(pixels(source), source.getWidth(),
                         source.getHeight(), currentFov, currentStrength, currentProjection, currentCrop);
                 Bitmap bitmap = Bitmap.createBitmap(result.pixels, result.width, result.height, Bitmap.Config.ARGB_8888);
@@ -616,7 +665,6 @@ public class MainActivity extends ComponentActivity {
 
     private void finishPreview() {
         previewBusy = false;
-        if (previewQueued) schedulePreview();
     }
 
     private void savePhoto(int format) {

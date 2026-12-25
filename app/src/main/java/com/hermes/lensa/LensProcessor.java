@@ -84,8 +84,11 @@ public final class LensProcessor {
                 base = rectilinear;
                 break;
             case PERSPECTIVE:
-                // ponytail: perspective is a blend; replace with a calibrated projection matrix when needed.
-                base = 0.45 * rectilinear + 0.55 * r;
+                // Adaptive perspective blend: edge regions blend toward rectilinear for flattening.
+                // Edge index (0 at center, 1 at corners) drives blend ratio.
+                double edgeIndex = Math.min(1.0, r);
+                double perspectiveMix = 0.45 + 0.1 * edgeIndex; // 0.45–0.55 at edges
+                base = perspectiveMix * rectilinear + (1.0 - perspectiveMix) * r;
                 break;
             case EQUIDISTANT:
                 base = r;
